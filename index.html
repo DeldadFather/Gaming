@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon GT - High Speed</title>
+    <style>
+        * { box-sizing: border-box; touch-action: none; }
+        body { 
+            margin: 0; 
+            background: #050505; 
+            display: flex; flex-direction: column; align-items: center; justify-content: center; 
+            height: 100vh; color: #fff; font-family: 'Segoe UI', Roboto, sans-serif;
+            overflow: hidden;
+        }
+
+        /* Responsive Canvas Container */
+        #game-container {
+            position: relative;
+            width: 95vw;
+            height: 85vh;
+            max-width: 500px; /* Limits width on desktop */
+            max-height: 800px;
+            display: flex;
+            justify-content: center;
+        }
+
+        canvas { 
+            width: 100%;
+            height: 100%;
+            background: #111; 
+            border: 2px solid #333;
+            border-radius: 10px;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        .hud {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-around;
+            pointer-events: none;
+            text-transform: uppercase;
+            font-weight: bold;
+            letter-spacing: 2px;
+            text-shadow: 0 0 10px #00f2fe;
+        }
+
+        .controls-hint {
+            position: absolute;
+            bottom: 20px;
+            color: #555;
+            font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div class="hud">
+            <span>Score: <span id="score">0</span></span>
+            <span>Speed: <span id="speed-text">1</span></span>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+    </div>
+    
+    <div class="controls-hint">Desktop: A/D or Arrows | Mobile: Tap Sides</div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const speedText = document.getElementById('speed-text');
+
+        // Setup Internal Resolution (High Res)
+        canvas.width = 400;
+        canvas.height = 700;
+
+        let score = 0;
+        let gameActive = true;
+        let frames = 0;
+        let speed = 5;
+
+        const player = { x: 180, y: 550, w: 45, h: 85 };
+        const obstacles = [];
+        const keys = {};
+
+        // Input Listeners
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+        
+        // Mobile Touch Support
+        window.addEventListener('touchstart', e => {
+            const touchX = e.touches[0].clientX;
+            if (touchX < window.innerWidth / 2) keys['ArrowLeft'] = true;
+            else keys['ArrowRight'] = true;
+        });
+        window.addEventListener('touchend', () => {
+            keys['ArrowLeft'] = false;
+            keys['ArrowRight'] = false;
+        });
+
+        function drawCar(x, y, color, isPlayer) {
+            ctx.save();
+            
+            // 1. Headlight Beams (only for player)
+            if (isPlayer) {
+                const gradient = ctx.createRadialGradient(x + 22, y, 0, x + 22, y - 150, 150);
+                gradient.addColorStop(0, 'rgba(255, 255, 200, 0.4)');
+                gradient.addColorStop(1, 'rgba(255, 255, 200, 0)');
+                ctx.fillStyle = gradient;
+                
+                // Left Beam
+                ctx.beginPath();
+                ctx.moveTo(x + 5, y);
+                ctx.lineTo(x - 40, y - 150);
+                ctx.lineTo(x + 30, y - 150);
+                ctx.fill();
+                
+                // Right Beam
+                ctx.beginPath();
+                ctx.moveTo(x + 40, y);
+                ctx.lineTo(x + 85, y - 150);
+                ctx.lineTo(x + 15, y - 150);
+                ctx.fill();
+            }
+
+            // 2. Car Body
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = color;
+            ctx.fillStyle = color;
+            // Main chassis
+            ctx.beginPath();
+            ctx.roundRect(x, y, player.w, player.h, 10);
+            ctx.fill();
+
+            // 3. Tires
+            ctx.fillStyle = "#000";
+            ctx.fillRect(x - 2, y + 10, 5, 15); // Top Left
+            ctx.fillRect(x + player.w - 3, y + 10, 5, 15); // Top Right
+            ctx.fillRect(x - 2, y + 55, 5, 15); // Bottom Left
+            ctx.fillRect(x + player.w - 3, y + 55, 5, 15); // Bottom Right
+
+            // 4. Windshield & Windows
+            ctx.fillStyle = "rgba(0,0,0,0.5)";
+            ctx.beginPath();
+            ctx.roundRect(x + 5, y + 20, player.w - 10, 25, 5); // Windshield
+            ctx.fill();
+
+            // 5. Headlight Bulbs
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "white";
+            ctx.fillStyle = "#fff";
+            ctx.beginPath();
+            ctx.arc(x + 8, y + 5, 4, 0, Math.PI * 2);
+            ctx.arc(x + player.w - 8, y + 5, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        function update() {
+            if (!gameActive) return;
+
+            if ((keys['ArrowLeft'] || keys['KeyA']) && player.x > 10) player.x -= 7;
+            if ((keys['ArrowRight'] || keys['KeyD']) && player.x < canvas.width - player.w - 10) player.x += 7;
+
+            if (frames % 70 === 0) {
+                obstacles.push({
+                    x: Math.random() * (canvas.width - 60),
+                    y: -100,
+                    w: 50,
+                    h: 90,
+                    color: `hsl(${Math.random() * 360}, 70%, 50%)`
+                });
+            }
+
+            obstacles.forEach((obs, i) => {
+                obs.y += speed;
+                // Collision
+                if (player.x < obs.x + obs.w && player.x + player.w > obs.x && 
+                    player.y < obs.y + obs.h && player.y + player.h > obs.y) {
+                    gameActive = false;
+                    setTimeout(() => location.reload(), 2000);
+                }
+                if (obs.y > canvas.height) {
+                    obstacles.splice(i, 1);
+                    score++;
+                    speed += 0.1;
+                    scoreElement.innerText = score;
+                    speedText.innerText = Math.floor(speed - 4);
+                }
+            });
+            frames++;
+        }
+
+        function draw() {
+            // Background
+            ctx.fillStyle = '#111';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Road markings
+            ctx.strokeStyle = "rgba(255,255,255,0.1)";
+            ctx.setLineDash([40, 40]);
+            ctx.lineDashOffset = -frames * speed;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+
+            // Draw Obstacles (other cars)
+            obstacles.forEach(obs => drawCar(obs.x, obs.y, obs.color, false));
+
+            // Draw Player
+            drawCar(player.x, player.y, '#00f2fe', true);
+
+            if (gameActive) {
+                update();
+                requestAnimationFrame(draw);
+            } else {
+                ctx.fillStyle = "white";
+                ctx.font = "bold 40px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("WASTED", canvas.width/2, canvas.height/2);
+            }
+        }
+
+        draw();
+    </script>
+</body>
+</html>
